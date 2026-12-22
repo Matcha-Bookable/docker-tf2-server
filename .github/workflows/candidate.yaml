@@ -65,6 +65,9 @@ jobs:
           exit 1
 
   # Nothing here can fail a release: every step may fail on its own.
+  # Each step has its own timeout-minutes: continue-on-error covers a step that fails,
+  # but not the job's timeout. A hanging step would otherwise use up the job's 20 minutes
+  # and make the whole run red although the image is good.
   publish-latest:
     if: inputs.publish_latest
     needs: build
@@ -73,6 +76,7 @@ jobs:
     steps:
       - name: Move the latest tag
         continue-on-error: true
+        timeout-minutes: 3
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -81,6 +85,7 @@ jobs:
 
       - name: Copy to Docker Hub
         continue-on-error: true
+        timeout-minutes: 10
         env:
           HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
           HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -90,12 +95,14 @@ jobs:
 
       - name: Start the MGE image
         continue-on-error: true
+        timeout-minutes: 1
         env:
           GH_TOKEN: ${{ secrets.PAT_AVANAVAN_DOCKER_TF2MGE }}
         run: gh api repos/avanavan/docker-tf2mge/dispatches -f event_type=update
 
       - name: Start the development image
         continue-on-error: true
+        timeout-minutes: 1
         env:
           GH_TOKEN: ${{ secrets.PAT_AVANAVAN_DOCKER_TF2DEV }}
         run: gh api repos/avanavan/docker-tf2-sourcemod-dev/dispatches -f event_type=update
