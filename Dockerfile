@@ -1,6 +1,13 @@
 FROM ubuntu:22.04
 LABEL maintainer="avan"
 
+# A dropped download is retried instead of failing the whole build.
+RUN echo 'Acquire::Retries "3";' >/etc/apt/apt.conf.d/80-retries \
+	&& printf 'tries = 3\nwaitretry = 5\ntimeout = 60\nretry_connrefused = on\nretry_on_http_error = 429,500,502,503,504\n' >/etc/wgetrc.build
+# wget reads this file while building only: an ARG is not part of the finished
+# image, so servers and the images built on this one keep the normal settings.
+ARG WGETRC=/etc/wgetrc.build
+
 RUN echo steam steam/question select "I AGREE" | debconf-set-selections \
 	&& echo steam steam/license note '' | debconf-set-selections \
 	&& apt-get -y update \
