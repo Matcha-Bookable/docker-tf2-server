@@ -1,0 +1,108 @@
+# Builds one base image and checks its TF2 version. The updater starts this and
+# reads the result; the key in the title is how it finds the run again.
+name: Candidate
+run-name: base ${{ inputs.key }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      key:
+        description: Image tag, <tf2 version>-<release>-<try>
+        required: true
+      commit:
+        description: Commit to build
+        required: true
+      tf2_version:
+        description: TF2 version the image must contain
+        required: true
+      publish_latest:
+        description: Also move the latest tag and start the images built on it
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/matcha-bookable/docker-tf2-server:${{ inputs.key }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Nobody can push to "latest" by typing it as the key.
+      - name: Check the key
+        env:
+          KEY: ${{ inputs.key }}
+        run: |
+          [[ $KEY =~ ^[0-9]+-[A-Za-z0-9-]+-[0-9]+$ ]] || { echo "not a release key: $KEY"; exit 1; }
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+
+      - name: Build
+        run: docker build --pull -t "$IMAGE" .
+
+      - name: Check the TF2 version
+        env:
+          WANT: ${{ inputs.tf2_version }}
+        run: |
+          got=$(docker run --rm --entrypoint cat "$IMAGE" /home/tf2/hlserver/tf2/tf/steam.inf | tr -d '\r' | sed -n 's/^PatchVersion=//p')
+          echo "TF2 $got, want $WANT"
+          # Steam can ask for a version before its download is ready everywhere.
+          # Failing here makes the updater try again later.
+          [ "$got" = "$WANT" ]
+
+      - name: Push
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for wait in 10 30 60 0; do docker push "$IMAGE" && exit 0; sleep $wait; done
+          exit 1
+
+  # Nothing here can fail a release: every step may fail on its own.
+  # Each step has its own timeout-minutes: continue-on-error covers a step that fails,
+  # but not the job's timeout. A hanging step would otherwise use up the job's 20 minutes
+  # and make the whole run red although the image is good.
+  publish-latest:
+    if: inputs.publish_latest
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Move the latest tag
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create --prefer-index=false -t ghcr.io/matcha-bookable/docker-tf2-server:latest "$IMAGE"
+
+      - name: Copy to Docker Hub
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          echo "$HUB_TOKEN" | docker login -u "$HUB_USER" --password-stdin
+          docker buildx imagetools create --prefer-index=false -t docker.io/avanavan/docker-tf2-server:latest "$IMAGE"
+
+      - name: Start the MGE image
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ secrets.PAT_AVANAVAN_DOCKER_TF2MGE }}
+        run: gh api repos/avanavan/docker-tf2mge/dispatches -f event_type=update
+
+      - name: Start the development image
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ secrets.PAT_AVANAVAN_DOCKER_TF2DEV }}
+        run: gh api repos/avanavan/docker-tf2-sourcemod-dev/dispatches -f event_type=update

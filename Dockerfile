@@ -1,6 +1,14 @@
 FROM ubuntu:22.04
 LABEL maintainer="avan"
 
+# A dropped download is retried instead of failing the whole build.
+RUN echo 'Acquire::Retries "3";' >/etc/apt/apt.conf.d/80-retries \
+	&& printf 'tries = 3\nwaitretry = 5\ntimeout = 60\nretry_connrefused = on\nretry_on_http_error = 429,500,502,503,504\n' >/etc/wgetrc.build
+# WGETRC is an ARG, so it is not set in the finished image and wget uses its normal settings there.
+# /etc/wgetrc.build stays in the image: clean.sh runs as user tf2 and cannot delete it. Nothing reads it
+# once WGETRC is gone. The apt retry file is removed at the end of the big apt RUN instead.
+ARG WGETRC=/etc/wgetrc.build
+
 RUN echo steam steam/question select "I AGREE" | debconf-set-selections \
 	&& echo steam steam/license note '' | debconf-set-selections \
 	&& apt-get -y update \
@@ -16,7 +24,7 @@ RUN echo steam steam/question select "I AGREE" | debconf-set-selections \
 		libbz2-1.0:i386 \
 		libtinfo5:i386 \
 		libcurl3-gnutls:i386 \
-	&& apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* \
+	&& apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /etc/apt/apt.conf.d/80-retries \
 	&& useradd -m tf2 \
 	&& su tf2 -c '/usr/games/steamcmd +quit'
 
